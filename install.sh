@@ -6,11 +6,16 @@
 #
 # 1. builds the gameplay mod against your own game files and patches the game
 # 2. sets up the server's Python environment
-# 3. installs a systemd user unit for the server - by default a socket that
-#    starts it on demand and stops it after 30 idle minutes; --persistent
-#    instead runs it continuously in the background, so state (tile cache,
-#    live weather) survives between sessions and there's no cold-start delay.
-#    The choice is remembered in config.toml across re-runs.
+# 3. installs a systemd user socket so the server starts when the game connects
+#
+# The server normally stops itself after 30 idle minutes (systemd restarts it
+# on the next connect) - --persistent keeps it running in the background
+# instead, so state (tile cache, live weather) survives between sessions and
+# there's no cold-start delay. This is a *live* setting, not a different
+# systemd unit: it's also toggleable without closing the game, from Sailaway's
+# own Settings panel ("Keep server running in the background"). The flags here
+# just seed config.toml's initial value; re-runs keep whatever was last set,
+# from either place.
 set -e
 cd "$(dirname "$0")"
 REPO="$(pwd)"
@@ -139,33 +144,22 @@ else
     .venv/bin/python -m pip install -q -r server/requirements.txt
 fi
 
-# --- 3. start the server --------------------------------------------------
+# --- 3. start the server on demand -----------------------------------------
 if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+    say "Installing the systemd user socket"
     UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     mkdir -p "$UNITS"
-    # Clean slate: whichever mode was active before (if any), stop and
-    # unlink it before writing+enabling the one we actually want, so
-    # switching modes on a re-run doesn't leave the old one also runnable.
-    systemctl --user stop sailaway-revival.service sailaway-revival.socket 2>/dev/null || true
-    systemctl --user disable sailaway-revival.service sailaway-revival.socket 2>/dev/null || true
+    sed -e "s|@PORT@|$PORT|" packaging/systemd/sailaway-revival.socket.in > "$UNITS/sailaway-revival.socket"
+    sed -e "s|@PYTHON@|$REPO/.venv/bin/python|" -e "s|@REPO@|$REPO|" \
+        packaging/systemd/sailaway-revival.service.in > "$UNITS/sailaway-revival.service"
+    systemctl --user daemon-reload
+    systemctl --user stop sailaway-revival.service 2>/dev/null || true  # pick up new code
+    systemctl --user enable --now sailaway-revival.socket
+    echo "The server now starts by itself when Sailaway connects."
     if [ "$PERSISTENT" = 1 ]; then
-        say "Installing the systemd service (runs continuously in the background)"
-        rm -f "$UNITS/sailaway-revival.socket"
-        sed -e "s|@PYTHON@|$REPO/.venv/bin/python|" -e "s|@REPO@|$REPO|" \
-            packaging/systemd/sailaway-revival-persistent.service.in > "$UNITS/sailaway-revival.service"
-        systemctl --user daemon-reload
-        systemctl --user enable --now sailaway-revival.service
-        echo "The server now runs continuously in the background (survives between play sessions)."
-        echo "Switch back with: ./install.sh --no-persistent"
+        echo "It's set to keep running in the background between sessions (toggle in-game or with --no-persistent)."
     else
-        say "Installing the systemd user socket"
-        sed -e "s|@PORT@|$PORT|" packaging/systemd/sailaway-revival.socket.in > "$UNITS/sailaway-revival.socket"
-        sed -e "s|@PYTHON@|$REPO/.venv/bin/python|" -e "s|@REPO@|$REPO|" \
-            packaging/systemd/sailaway-revival.service.in > "$UNITS/sailaway-revival.service"
-        systemctl --user daemon-reload
-        systemctl --user enable --now sailaway-revival.socket
-        echo "The server now starts by itself when Sailaway connects, and stops after 30 idle minutes."
-        echo "Keep it running in the background instead with: ./install.sh --persistent"
+        echo "It stops itself after 30 idle minutes (toggle persistent mode in-game, or with --persistent here)."
     fi
     echo "Logs: journalctl --user -u sailaway-revival"
 else

@@ -39,8 +39,22 @@ def load_config():
         return {}
 
 
+def save_persistent(value):
+    """Persists the live persistent-mode flag to config.toml, keeping the port line."""
+    global PERSISTENT
+    PERSISTENT = bool(value)
+    os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+    tmp = CONFIG_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        f.write("# written by install.sh / the in-game server toggle\n")
+        f.write(f"port = {PORT}\n")
+        f.write(f"persistent = {'true' if PERSISTENT else 'false'}\n")
+    os.replace(tmp, CONFIG_FILE)
+
+
 HOST, PREFIX = "127.0.0.1", "/sw"
 PORT = int(os.environ.get("SAILAWAY_PORT") or load_config().get("port", DEFAULT_PORT))
+PERSISTENT = bool(load_config().get("persistent", False))  # live-toggleable; see save_persistent/ep_persistent
 DATA_DIR = os.path.expanduser(os.environ.get("SAILAWAY_DATA", "~/.local/share/sailaway-revival"))
 TILE_DIR = os.path.join(DATA_DIR, "tiles")
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
@@ -371,6 +385,17 @@ def ep_nearest_water(form):
     return {"lat": found[0], "lon": found[1]}
 
 
+# Not part of the game's own protocol - mod/PersistentToggle.cs calls this
+# directly from the Settings panel's "Keep server running" toggle. GET alone
+# reads the current value; a "value" param sets it (and saves it to
+# config.toml), taking effect immediately in exit_when_idle with no restart.
+def ep_persistent(form):
+    value = form.get("value")
+    if value is not None:
+        save_persistent(value.lower() in ("1", "true", "yes"))
+    return {"persistent": PERSISTENT}
+
+
 ENDPOINTS = {
     "GetSolarSystem.pl": lambda f: {"solarsystem": []},
     "GetAllBadges.pl": lambda f: {"badges": []},
@@ -385,6 +410,7 @@ ENDPOINTS = {
     "GetUserBoats.pl": user_boats,
     "UserWorldEdit.pl": lambda f: {"UserWorldEdits": []},
     "NearestWater.pl": ep_nearest_water,
+    "persistent.pl": ep_persistent,
     # MainMenu.Show() calls both of these unconditionally every time the main
     # menu opens (MainMenu.BackendSucceeded's handlers for them). An empty
     # dict response (our default for anything unhandled) is missing the key
@@ -508,6 +534,8 @@ def systemd_socket():
 def exit_when_idle(server):
     while True:
         time.sleep(60)
+        if PERSISTENT:
+            continue  # live-toggleable: mod/PersistentToggle.cs via ep_persistent, or install.sh --persistent
         if time.time() - _last_request > IDLE_EXIT_SECONDS:
             log.info("idle for %d minutes, exiting until the game connects again", IDLE_EXIT_SECONDS // 60)
             server.shutdown()
