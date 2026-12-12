@@ -27,6 +27,7 @@ namespace SailawayRevival
         static readonly Color ControlBackground = new Color(0.20f, 0.27f, 0.26f);
         static readonly Color ControlHighlight = new Color(0.30f, 0.38f, 0.37f);
         static readonly Color Accent = new Color(0.64f, 0.365f, 0.055f); // #A35D0E
+        static readonly Color Warning = new Color(0.95f, 0.65f, 0.3f); // the accent's hue, light enough to read as text
 
         static GameObject canvasGO;
         static GameObject window;
@@ -43,6 +44,7 @@ namespace SailawayRevival
             }
             canvasGO.SetActive(true);
             SelectTab(0);
+            PersistentToggle.Refresh();
         }
 
         static void Close()
@@ -201,7 +203,9 @@ namespace SailawayRevival
         static void BuildServerTab(Transform parent, SettingsPanel s)
         {
             AddTextRow(parent, "Stand-in server", "Controls the local stand-in server, not part of the original game.");
-            PersistentToggle.BuildRow(parent, CreateToggle);
+            var status = CreateText(parent, "", 16, FontStyle.Normal);
+            status.color = Warning;
+            PersistentToggle.BuildRow(parent, CreateToggle, status);
         }
 
         // ---------------------------------------------------------- row builders
