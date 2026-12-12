@@ -96,10 +96,12 @@ if ! port_free "$PORT" && ! port_ours "$PORT"; then
 fi
 mkdir -p "$CONFIG_DIR"
 # Keep any line that isn't ours: the GUI installer and the server write this
-# file too. Write to a temp file and rename it, so a failed write leaves the
-# old config intact.
+# file too. Only the top-level port/persistent keys are ours; a key with the
+# same name after a [table] header belongs to that table. Write to a temp
+# file and rename it, so a failed write leaves the old config intact.
 OTHER=""
-[ -f "$CONFIG" ] && OTHER="$(grep -v -e '^ *port *=' -e '^ *persistent *=' -e '^# written by' "$CONFIG" || true)"
+[ -f "$CONFIG" ] && OTHER="$(awk '/^[[:space:]]*\[/ { table = 1 }
+    table || !(/^[[:space:]]*(port|persistent)[[:space:]]*=/ || /^# written by/)' "$CONFIG")"
 {
     printf '# written by install.sh; the game is patched for this port\n'
     printf 'port = %s\n' "$PORT"
