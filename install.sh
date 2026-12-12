@@ -76,18 +76,25 @@ CONFIG="$CONFIG_DIR/config.toml"
 PORT=47652
 PERSISTENT=0
 if [ -f "$CONFIG" ]; then
-    PORT="$(sed -n 's/^port *= *\([0-9]*\).*/\1/p' "$CONFIG" | head -1)"
+    # Top-level keys only: stop at the first [table] header, whose keys
+    # aren't ours even when they share a name.
+    TOP="$(awk '/^[[:space:]]*\[/ { exit } { print }' "$CONFIG")"
+    PORT="$(printf '%s\n' "$TOP" | sed -n 's/^ *port *= *\([0-9]*\).*/\1/p' | head -1)"
     [ -n "$PORT" ] || PORT=47652
-    grep -q '^persistent *= *true' "$CONFIG" && PERSISTENT=1
+    printf '%s\n' "$TOP" | grep -q '^ *persistent *= *true' && PERSISTENT=1
 fi
 [ -n "$PERSISTENT_FLAG" ] && PERSISTENT="$PERSISTENT_FLAG"
 port_free() {
     # python3 may not exist yet (step 2 installs one through uv), so fall
-    # back to ss rather than reporting every port as taken.
+    # back to ss rather than reporting every port as taken. With neither,
+    # stop: guessing "free" could patch the game for a port that's in use.
     if command -v python3 >/dev/null; then
         python3 -c 'import socket,sys; s=socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1])))' "$1" 2>/dev/null
+    elif command -v ss >/dev/null; then
+        listening="$(ss -Hltn "sport = :$1")" || die "could not check whether port $1 is free (ss failed)"
+        [ -z "$listening" ]
     else
-        ! ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+        die "need python3 or ss (iproute2) to pick a free port; install either and re-run"
     fi
 }
 port_ours() {  # held by our own server or socket from an earlier install
