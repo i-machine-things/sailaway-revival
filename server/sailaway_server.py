@@ -411,10 +411,10 @@ def ep_nearest_water(form):
     return {"lat": found[0], "lon": found[1]}
 
 
-# Not part of the game's own protocol - mod/PersistentToggle.cs calls this
-# directly from the Settings panel's "Keep server running" toggle. GET alone
-# reads the current value; a "value" param sets it (and saves it to
-# config.toml), taking effect immediately in exit_when_idle with no restart.
+# Not part of the game's own protocol: the server side of an in-game "keep
+# the server running" switch. GET alone reads the current value; a "value"
+# param sets it (and saves it to config.toml), taking effect immediately in
+# exit_when_idle with no restart.
 def ep_persistent(form):
     value = form.get("value")
     if value is not None:
@@ -562,7 +562,7 @@ def exit_when_idle(server):
     while True:
         time.sleep(60)
         if PERSISTENT:
-            continue  # live-toggleable: mod/PersistentToggle.cs via ep_persistent, or install.sh --persistent
+            continue  # install.sh --persistent, or live through ep_persistent
         if time.time() - _last_request > IDLE_EXIT_SECONDS:
             log.info("idle for %d minutes, exiting until the game connects again", IDLE_EXIT_SECONDS // 60)
             server.shutdown()

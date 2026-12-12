@@ -28,16 +28,24 @@ Nothing in this repository contains the developer's code or assets. It holds:
 ## Usage
 
 ```sh
-# 1. close Sailaway, then build the mod and patch the game (needs the .NET 8 SDK);
-#    finds the game in the usual Steam folders, or pass the Sailaway folder
+# close Sailaway, then build the mod, patch the game, set up the server's
+# Python environment and a systemd user socket for it. Needs the .NET 8 SDK
+# and Python 3.11+; install.sh installs those itself (no root) if they're
+# missing. Finds the game in the usual Steam folders, or pass the Sailaway folder.
 ./install.sh
 
-# 2. run the server (keep it running while you play)
-python3 -m venv .venv && .venv/bin/pip install -r server/requirements.txt
-.venv/bin/python server/sailaway_server.py
-
-# 3. start Sailaway from Steam
+# then start Sailaway from Steam - the server starts itself when the game connects
 ```
+
+By default the server stops itself after 30 idle minutes, and systemd starts it
+again on the next connect. `./install.sh --persistent` keeps it running in the
+background instead: no cold-start delay, and the in-memory weather cache and
+elevation-data reads stay warm between sessions. `./install.sh --no-persistent` switches back. The choice
+is saved in `~/.config/sailaway-revival/config.toml`, and re-runs without a flag
+keep it.
+
+Server logs: `journalctl --user -u sailaway-revival`. Without systemd, start the
+server yourself before playing: `.venv/bin/python server/sailaway_server.py`.
 
 Steam's "verify integrity of game files" restores the original DLL; re-run
 `./install.sh` afterwards.

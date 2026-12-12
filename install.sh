@@ -10,12 +10,10 @@
 #
 # The server normally stops itself after 30 idle minutes (systemd restarts it
 # on the next connect) - --persistent keeps it running in the background
-# instead, so state (tile cache, live weather) survives between sessions and
-# there's no cold-start delay. This is a *live* setting, not a different
-# systemd unit: it's also toggleable without closing the game, from Sailaway's
-# own Settings panel ("Keep server running in the background"). The flags here
-# just seed config.toml's initial value; re-runs keep whatever was last set,
-# from either place.
+# instead, so in-memory state (weather cache) survives between sessions and
+# there's no cold-start delay. This is a setting the server reads, not a
+# different systemd unit, so the same socket is installed either way.
+# config.toml remembers it; re-runs without a flag keep the saved value.
 set -e
 cd "$(dirname "$0")"
 REPO="$(pwd)"
@@ -168,9 +166,9 @@ if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/nu
     systemctl --user enable --now sailaway-revival.socket
     echo "The server now starts by itself when Sailaway connects."
     if [ "$PERSISTENT" = 1 ]; then
-        echo "It's set to keep running in the background between sessions (toggle in-game or with --no-persistent)."
+        echo "It keeps running in the background between sessions (switch back with --no-persistent)."
     else
-        echo "It stops itself after 30 idle minutes (toggle persistent mode in-game, or with --persistent here)."
+        echo "It stops itself after 30 idle minutes (keep it running with --persistent)."
     fi
     echo "Logs: journalctl --user -u sailaway-revival"
 else
