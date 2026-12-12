@@ -63,6 +63,15 @@ class Program
             Console.WriteLine(message);
             return 0;
         }
+        if (args.Contains("--test-config"))
+        {
+            // Point XDG_CONFIG_HOME at a scratch folder to try this without
+            // touching the real config.
+            var port = ServerConfig.PickPortAsync().GetAwaiter().GetResult();
+            Console.WriteLine($"ServerConfig.PickPortAsync() -> {port}");
+            Console.Write(File.ReadAllText(Path.Combine(ServerConfig.ConfigDir, "config.toml")));
+            return 0;
+        }
         if (args.Contains("--test-vdf"))
         {
             var vdfPath = args[Array.IndexOf(args, "--test-vdf") + 1];
