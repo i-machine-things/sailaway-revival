@@ -81,7 +81,13 @@ if [ -f "$CONFIG" ]; then
 fi
 [ -n "$PERSISTENT_FLAG" ] && PERSISTENT="$PERSISTENT_FLAG"
 port_free() {
-    python3 -c 'import socket,sys; s=socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1])))' "$1" 2>/dev/null
+    # python3 may not exist yet (step 2 installs one through uv), so fall
+    # back to ss rather than reporting every port as taken.
+    if command -v python3 >/dev/null; then
+        python3 -c 'import socket,sys; s=socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1])))' "$1" 2>/dev/null
+    else
+        ! ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+    fi
 }
 port_ours() {  # held by our own server or socket from an earlier install
     curl -s -m 3 "http://127.0.0.1:$1/sw/cgi-bin/sailaway/GetAllBadges.pl" 2>/dev/null | grep -q '"badges"'
