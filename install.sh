@@ -97,11 +97,18 @@ if ! port_free "$PORT" && ! port_ours "$PORT"; then
     done
 fi
 mkdir -p "$CONFIG_DIR"
+# Keep any line that isn't ours: the GUI installer and the server write this
+# file too. Write to a temp file and rename it, so a failed write leaves the
+# old config intact.
+OTHER=""
+[ -f "$CONFIG" ] && OTHER="$(grep -v -e '^ *port *=' -e '^ *persistent *=' -e '^# written by' "$CONFIG" || true)"
 {
     printf '# written by install.sh; the game is patched for this port\n'
     printf 'port = %s\n' "$PORT"
-    [ "$PERSISTENT" = 1 ] && printf 'persistent = true\n' || printf 'persistent = false\n'
-} > "$CONFIG"
+    if [ "$PERSISTENT" = 1 ]; then printf 'persistent = true\n'; else printf 'persistent = false\n'; fi
+    if [ -n "$OTHER" ]; then printf '%s\n' "$OTHER"; fi
+} > "$CONFIG.tmp"
+mv "$CONFIG.tmp" "$CONFIG"
 SERVER="${SERVER_ARG:-127.0.0.1:$PORT/sw}"
 
 # --- 1. mod + patch --------------------------------------------------------

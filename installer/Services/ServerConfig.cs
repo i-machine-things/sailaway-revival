@@ -39,11 +39,29 @@ public static class ServerConfig
             }
             port++;
         }
-        Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(ConfigPath,
-            "# written by the installer; the game is patched for this port\n" +
-            $"port = {port}\n");
+        WritePort(port);
         return port;
+    }
+
+    static readonly Regex PortLine = new(@"^\s*port\s*=");
+    const string Header = "# written by the installer; the game is patched for this port";
+
+    // config.toml has other writers: install.sh seeds `persistent`, and the
+    // server's persistent.pl endpoint changes it live. Rewriting the whole
+    // file here would drop that line, and a later plain ./install.sh would
+    // then silently switch the player back to idle-exit (CodeRabbit, PR #10).
+    // So replace only the port line and keep the rest. The port goes first,
+    // ahead of any [table] a future key might add, so it stays a top-level key.
+    static void WritePort(int port)
+    {
+        Directory.CreateDirectory(ConfigDir);
+        var kept = File.Exists(ConfigPath)
+            ? File.ReadAllLines(ConfigPath).Where(l => !PortLine.IsMatch(l) && !l.StartsWith("# written by"))
+            : Enumerable.Empty<string>();
+        var lines = new[] { Header, $"port = {port}" }.Concat(kept);
+        var tmp = ConfigPath + ".tmp";
+        File.WriteAllText(tmp, string.Join("\n", lines) + "\n");
+        File.Move(tmp, ConfigPath, overwrite: true);
     }
 
     static int? ReadExistingPort()

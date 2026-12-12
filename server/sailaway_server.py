@@ -31,7 +31,7 @@ CONFIG_FILE = os.path.join(
 
 
 def load_config():
-    """Port the game was patched for; written by install.sh (config.toml: port = N)."""
+    """config.toml: the port the game was patched for, written by the installers, and `persistent`."""
     try:
         with open(CONFIG_FILE, "rb") as f:
             return tomllib.load(f)
@@ -40,15 +40,28 @@ def load_config():
 
 
 def save_persistent(value):
-    """Persists the live persistent-mode flag to config.toml, keeping the port line."""
+    """Sets the live persistent flag and saves it to config.toml, changing only that line.
+
+    The installers own the port line, and the game is patched for that port. Rewriting the whole
+    file from here would write PORT, which SAILAWAY_PORT can override, so a toggle could
+    point the next server start at a port the game isn't patched for.
+    """
     global PERSISTENT
     PERSISTENT = bool(value)
+    try:
+        with open(CONFIG_FILE) as f:
+            lines = [line for line in f if not re.match(r"\s*persistent\s*=", line)]
+    except FileNotFoundError:
+        lines = []
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    # A top-level key has to come before any [table] header.
+    at = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
+    lines.insert(at, f"persistent = {'true' if PERSISTENT else 'false'}\n")
     os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
     tmp = CONFIG_FILE + ".tmp"
     with open(tmp, "w") as f:
-        f.write("# written by install.sh / the in-game server toggle\n")
-        f.write(f"port = {PORT}\n")
-        f.write(f"persistent = {'true' if PERSISTENT else 'false'}\n")
+        f.writelines(lines)
     os.replace(tmp, CONFIG_FILE)
 
 
