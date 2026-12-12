@@ -37,6 +37,7 @@ namespace SailawayRevival
         // Written by the request chain, applied to the UI by Tick().
         static readonly object stateLock = new object();
         static bool pending;
+        static int pendingId;
         static bool? pendingValue;
         static string pendingError;
         static bool? confirmed; // last value the server reported, null until one arrives
@@ -74,6 +75,13 @@ namespace SailawayRevival
                     return;
                 }
                 pending = false;
+                // A click since this answer arrived queued a newer request:
+                // drop the older answer rather than flip the switch back
+                // while that request runs (CodeRabbit, PR #12).
+                if (pendingId != latest)
+                {
+                    return;
+                }
                 value = pendingValue;
                 error = pendingError;
             }
@@ -148,6 +156,7 @@ namespace SailawayRevival
                 // switch as it is, with the error explaining why.
                 pendingValue = reported ?? confirmed;
                 pendingError = error;
+                pendingId = id;
                 pending = true;
             }
         }
