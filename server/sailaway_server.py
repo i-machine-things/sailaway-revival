@@ -4,6 +4,7 @@
 Serves the HTTP endpoints the game needs for single-player sailing.  Every
 request is logged so unhandled endpoints are easy to spot.
 """
+import contextlib
 import email.parser
 import email.policy
 import json
@@ -12,6 +13,7 @@ import math
 import os
 import re
 import socket
+import tempfile
 import threading
 import time
 import tomllib
@@ -31,7 +33,7 @@ CONFIG_FILE = os.path.join(
 
 
 def load_config():
-    """Port the game was patched for; written by install.sh (config.toml: port = N)."""
+    """config.toml: the port the game was patched for, written by the installers, and `persistent`."""
     try:
         with open(CONFIG_FILE, "rb") as f:
             return tomllib.load(f)
@@ -39,8 +41,61 @@ def load_config():
         return {}
 
 
+_config_lock = threading.Lock()  # ThreadingHTTPServer: two toggles can arrive at once
+
+
+def save_persistent(value):
+    """Saves persistent = value to config.toml, changing only that line, then sets the live flag.
+
+    The installers own the port line, and the game is patched for that port. Rewriting the whole
+    file from here would write PORT, which SAILAWAY_PORT can override, so a toggle could
+    point the next server start at a port the game isn't patched for. The live flag changes only
+    after the file is saved, so a failed save can't leave the server running a setting that a
+    restart would undo. Raises OSError if the file can't be written, and ValueError if it isn't
+    TOML this function can edit safely.
+    """
+    global PERSISTENT
+    value = bool(value)
+    with _config_lock:
+        try:
+            with open(CONFIG_FILE) as f:
+                lines = f.readlines()
+        except FileNotFoundError:
+            lines = []
+        # Only the top-level key is ours: anything after the first [table]
+        # header belongs to that table, even if it's also called persistent.
+        first_table = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
+        top = [line for line in lines[:first_table] if not re.match(r"\s*persistent\s*=", line)]
+        if top and not top[-1].endswith("\n"):
+            top[-1] += "\n"
+        top.append(f"persistent = {'true' if value else 'false'}\n")
+        # The edit above is line-based, which is right for the flat file our
+        # tools write. A hand-edited file can fool it (a multi-line string
+        # holding a line that starts with "["), so check the result parses
+        # to exactly the old settings plus the new value, and refuse to
+        # write it otherwise. Raises ValueError (TOMLDecodeError) for that.
+        # Floats are compared as the text they were written as: nan never
+        # equals itself, so an unrelated `x = nan` would refuse every toggle.
+        old = tomllib.loads("".join(lines), parse_float=str)
+        new = tomllib.loads("".join(top + lines[first_table:]), parse_float=str)
+        if new != {**old, "persistent": value}:
+            raise ValueError("config.toml has a layout this writer can't edit safely")
+        os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CONFIG_FILE), prefix=".config.toml.")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.writelines(top + lines[first_table:])
+            os.replace(tmp, CONFIG_FILE)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            raise
+        PERSISTENT = value
+
+
 HOST, PREFIX = "127.0.0.1", "/sw"
 PORT = int(os.environ.get("SAILAWAY_PORT") or load_config().get("port", DEFAULT_PORT))
+PERSISTENT = bool(load_config().get("persistent", False))  # live-toggleable; see save_persistent/ep_persistent
 DATA_DIR = os.path.expanduser(os.environ.get("SAILAWAY_DATA", "~/.local/share/sailaway-revival"))
 TILE_DIR = os.path.join(DATA_DIR, "tiles")
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
@@ -384,6 +439,22 @@ def ep_nearest_water(form):
     return {"lat": found[0], "lon": found[1]}
 
 
+# Not part of the game's own protocol: the server side of an in-game "keep
+# the server running" switch. GET alone reads the current value; a "value"
+# param sets it (and saves it to config.toml), taking effect immediately in
+# exit_when_idle with no restart.
+def ep_persistent(form):
+    value = form.get("value")
+    if value is not None:
+        try:
+            save_persistent(value.lower() in ("1", "true", "yes"))
+        except (OSError, ValueError) as e:
+            # Report the value actually in force, so the in-game switch flips back.
+            log.error("could not save persistent to %s: %s", CONFIG_FILE, e)
+            return {"persistent": PERSISTENT, "error": "could not save the setting"}
+    return {"persistent": PERSISTENT}
+
+
 ENDPOINTS = {
     "GetSolarSystem.pl": lambda f: {"solarsystem": []},
     "GetAllBadges.pl": lambda f: {"badges": []},
@@ -398,6 +469,7 @@ ENDPOINTS = {
     "GetUserBoats.pl": user_boats,
     "UserWorldEdit.pl": lambda f: {"UserWorldEdits": []},
     "NearestWater.pl": ep_nearest_water,
+    "persistent.pl": ep_persistent,
     "waves.pl": ep_waves,
     # MainMenu.Show() calls both of these unconditionally every time the main
     # menu opens (MainMenu.BackendSucceeded's handlers for them). An empty
@@ -522,6 +594,8 @@ def systemd_socket():
 def exit_when_idle(server):
     while True:
         time.sleep(60)
+        if PERSISTENT:
+            continue  # install.sh --persistent, or live through ep_persistent
         if time.time() - _last_request > IDLE_EXIT_SECONDS:
             log.info("idle for %d minutes, exiting until the game connects again", IDLE_EXIT_SECONDS // 60)
             server.shutdown()

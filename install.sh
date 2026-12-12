@@ -2,11 +2,18 @@
 # Sailaway Revival installer (Linux). Safe to re-run, e.g. after Steam's
 # "verify integrity of game files" restored the original game DLL.
 #
-# usage: ./install.sh [<Steam>/steamapps/common/Sailaway] [server host[:port][/prefix]]
+# usage: ./install.sh [<Steam>/steamapps/common/Sailaway] [server host[:port][/prefix]] [--persistent|--no-persistent]
 #
 # 1. builds the gameplay mod against your own game files and patches the game
 # 2. sets up the server's Python environment
 # 3. installs a systemd user socket so the server starts when the game connects
+#
+# The server normally stops itself after 30 idle minutes (systemd restarts it
+# on the next connect) - --persistent keeps it running in the background
+# instead, so in-memory state (weather cache) survives between sessions and
+# there's no cold-start delay. This is a setting the server reads, not a
+# different systemd unit, so the same socket is installed either way.
+# config.toml remembers it; re-runs without a flag keep the saved value.
 set -e
 cd "$(dirname "$0")"
 REPO="$(pwd)"
@@ -14,8 +21,23 @@ REPO="$(pwd)"
 say() { printf '\n== %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# --- args --------------------------------------------------------------
+GAME=""
+SERVER_ARG=""
+PERSISTENT_FLAG=""
+for arg in "$@"; do
+    case "$arg" in
+        --persistent) PERSISTENT_FLAG=1 ;;
+        --no-persistent) PERSISTENT_FLAG=0 ;;
+        *)
+            if [ -z "$GAME" ]; then GAME="$arg"
+            else SERVER_ARG="$arg"
+            fi
+            ;;
+    esac
+done
+
 # --- find the game ---------------------------------------------------------
-GAME="$1"
 if [ -z "$GAME" ]; then
     for root in "$HOME/.steam/steam" "$HOME/.local/share/Steam" \
                 "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"; do
@@ -51,12 +73,28 @@ export DOTNET_CLI_TELEMETRY_OPTOUT=1
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/sailaway-revival"
 CONFIG="$CONFIG_DIR/config.toml"
 PORT=47652
+PERSISTENT=0
 if [ -f "$CONFIG" ]; then
-    PORT="$(sed -n 's/^port *= *\([0-9]*\).*/\1/p' "$CONFIG" | head -1)"
+    # Top-level keys only: stop at the first [table] header, whose keys
+    # aren't ours even when they share a name.
+    TOP="$(awk '/^[[:space:]]*\[/ { exit } { print }' "$CONFIG")"
+    PORT="$(printf '%s\n' "$TOP" | sed -n 's/^ *port *= *\([0-9]*\).*/\1/p' | head -1)"
     [ -n "$PORT" ] || PORT=47652
+    printf '%s\n' "$TOP" | grep -q '^ *persistent *= *true' && PERSISTENT=1
 fi
+[ -n "$PERSISTENT_FLAG" ] && PERSISTENT="$PERSISTENT_FLAG"
 port_free() {
-    python3 -c 'import socket,sys; s=socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1])))' "$1" 2>/dev/null
+    # python3 may not exist yet (step 2 installs one through uv), so fall
+    # back to ss rather than reporting every port as taken. With neither,
+    # stop: guessing "free" could patch the game for a port that's in use.
+    if command -v python3 >/dev/null; then
+        python3 -c 'import socket,sys; s=socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1])))' "$1" 2>/dev/null
+    elif command -v ss >/dev/null; then
+        listening="$(ss -Hltn "sport = :$1")" || die "could not check whether port $1 is free (ss failed)"
+        [ -z "$listening" ]
+    else
+        die "need python3 or ss (iproute2) to pick a free port; install either and re-run"
+    fi
 }
 port_ours() {  # held by our own server or socket from an earlier install
     curl -s -m 3 "http://127.0.0.1:$1/sw/cgi-bin/sailaway/GetAllBadges.pl" 2>/dev/null | grep -q '"badges"'
@@ -70,8 +108,21 @@ if ! port_free "$PORT" && ! port_ours "$PORT"; then
     done
 fi
 mkdir -p "$CONFIG_DIR"
-printf '# written by install.sh; the game is patched for this port\nport = %s\n' "$PORT" > "$CONFIG"
-SERVER="${2:-127.0.0.1:$PORT/sw}"
+# Keep any line that isn't ours: the GUI installer and the server write this
+# file too. Only the top-level port/persistent keys are ours; a key with the
+# same name after a [table] header belongs to that table. Write to a temp
+# file and rename it, so a failed write leaves the old config intact.
+OTHER=""
+[ -f "$CONFIG" ] && OTHER="$(awk '/^[[:space:]]*\[/ { table = 1 }
+    table || !(/^[[:space:]]*(port|persistent)[[:space:]]*=/ || /^# written by/)' "$CONFIG")"
+{
+    printf '# written by install.sh; the game is patched for this port\n'
+    printf 'port = %s\n' "$PORT"
+    if [ "$PERSISTENT" = 1 ]; then printf 'persistent = true\n'; else printf 'persistent = false\n'; fi
+    if [ -n "$OTHER" ]; then printf '%s\n' "$OTHER"; fi
+} > "$CONFIG.tmp"
+mv "$CONFIG.tmp" "$CONFIG"
+SERVER="${SERVER_ARG:-127.0.0.1:$PORT/sw}"
 
 # --- 1. mod + patch --------------------------------------------------------
 say "Building the mod and patching the game (server $SERVER)"
@@ -118,13 +169,22 @@ if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/nu
     say "Installing the systemd user socket"
     UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     mkdir -p "$UNITS"
-    sed -e "s|@PORT@|$PORT|" packaging/systemd/sailaway-revival.socket.in > "$UNITS/sailaway-revival.socket"
+    # Temp file + rename: if a write fails, the previous units (and the
+    # socket already listening on them) stay as they were.
+    sed -e "s|@PORT@|$PORT|" packaging/systemd/sailaway-revival.socket.in > "$UNITS/sailaway-revival.socket.tmp"
     sed -e "s|@PYTHON@|$REPO/.venv/bin/python|" -e "s|@REPO@|$REPO|" \
-        packaging/systemd/sailaway-revival.service.in > "$UNITS/sailaway-revival.service"
+        packaging/systemd/sailaway-revival.service.in > "$UNITS/sailaway-revival.service.tmp"
+    mv "$UNITS/sailaway-revival.socket.tmp" "$UNITS/sailaway-revival.socket"
+    mv "$UNITS/sailaway-revival.service.tmp" "$UNITS/sailaway-revival.service"
     systemctl --user daemon-reload
     systemctl --user stop sailaway-revival.service 2>/dev/null || true  # pick up new code
     systemctl --user enable --now sailaway-revival.socket
     echo "The server now starts by itself when Sailaway connects."
+    if [ "$PERSISTENT" = 1 ]; then
+        echo "It keeps running in the background between sessions (switch back with --no-persistent)."
+    else
+        echo "It stops itself after 30 idle minutes (keep it running with --persistent)."
+    fi
     echo "Logs: journalctl --user -u sailaway-revival"
 else
     echo "systemd not available: start the server yourself before playing:"
