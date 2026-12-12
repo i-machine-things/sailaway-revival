@@ -51,7 +51,8 @@ def save_persistent(value):
     file from here would write PORT, which SAILAWAY_PORT can override, so a toggle could
     point the next server start at a port the game isn't patched for. The live flag changes only
     after the file is saved, so a failed save can't leave the server running a setting that a
-    restart would undo. Raises OSError if the file can't be written.
+    restart would undo. Raises OSError if the file can't be written, and ValueError if it isn't
+    TOML this function can edit safely.
     """
     global PERSISTENT
     value = bool(value)
@@ -68,6 +69,14 @@ def save_persistent(value):
         if top and not top[-1].endswith("\n"):
             top[-1] += "\n"
         top.append(f"persistent = {'true' if value else 'false'}\n")
+        # The edit above is line-based, which is right for the flat file our
+        # tools write. A hand-edited file can fool it (a multi-line string
+        # holding a line that starts with "["), so check the result parses
+        # to exactly the old settings plus the new value, and refuse to
+        # write it otherwise. Raises ValueError (TOMLDecodeError) for that.
+        old = tomllib.loads("".join(lines))
+        if tomllib.loads("".join(top + lines[first_table:])) != {**old, "persistent": value}:
+            raise ValueError("config.toml has a layout this writer can't edit safely")
         os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CONFIG_FILE), prefix=".config.toml.")
         try:
@@ -436,7 +445,7 @@ def ep_persistent(form):
     if value is not None:
         try:
             save_persistent(value.lower() in ("1", "true", "yes"))
-        except OSError as e:
+        except (OSError, ValueError) as e:
             # Report the value actually in force, so the in-game switch flips back.
             log.error("could not save persistent to %s: %s", CONFIG_FILE, e)
             return {"persistent": PERSISTENT, "error": "could not save the setting"}
