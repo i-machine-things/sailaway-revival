@@ -75,9 +75,12 @@ CONFIG="$CONFIG_DIR/config.toml"
 PORT=47652
 PERSISTENT=0
 if [ -f "$CONFIG" ]; then
-    PORT="$(sed -n 's/^port *= *\([0-9]*\).*/\1/p' "$CONFIG" | head -1)"
+    # Top-level keys only: stop at the first [table] header, whose keys
+    # aren't ours even when they share a name.
+    TOP="$(awk '/^[[:space:]]*\[/ { exit } { print }' "$CONFIG")"
+    PORT="$(printf '%s\n' "$TOP" | sed -n 's/^ *port *= *\([0-9]*\).*/\1/p' | head -1)"
     [ -n "$PORT" ] || PORT=47652
-    grep -q '^persistent *= *true' "$CONFIG" && PERSISTENT=1
+    printf '%s\n' "$TOP" | grep -q '^ *persistent *= *true' && PERSISTENT=1
 fi
 [ -n "$PERSISTENT_FLAG" ] && PERSISTENT="$PERSISTENT_FLAG"
 port_free() {
