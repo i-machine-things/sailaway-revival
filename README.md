@@ -40,7 +40,8 @@ Nothing in this repository contains the developer's code or assets. It holds:
 By default the server stops itself after 30 idle minutes, and systemd starts it
 again on the next connect. `./install.sh --persistent` keeps it running in the
 background instead: no cold-start delay, and the in-memory weather cache and
-elevation-data reads stay warm between sessions. `./install.sh --no-persistent` switches back. The choice
+elevation-data reads stay warm between sessions. `./install.sh --no-persistent` switches back. You can also switch it without
+closing the game, under Options > Server. The choice
 is saved in `~/.config/sailaway-revival/config.toml`, and re-runs without a flag
 keep it.
 
