@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.UI;
@@ -15,58 +16,93 @@ namespace SailawayRevival
     // mod/Waves.cs) so the idle-exit watchdog's PERSISTENT flag flips
     // instantly - no restart, no repatch.
     //
-    // Network calls run on a background Task and only ever write to plain
-    // fields; Unity API calls (SetIsOnSilently) only ever happen on the
-    // main thread via Tick(), mirroring Waves.cs's thread discipline -
-    // Unity throws if a MonoBehaviour/GameObject is touched off-thread.
+    // Network calls run on background tasks and only ever write to plain
+    // fields; Unity API calls (SetIsOnWithoutNotify, the status text) only
+    // ever happen on the main thread via Tick(), mirroring Waves.cs's thread
+    // discipline - Unity throws if a MonoBehaviour/GameObject is touched
+    // off-thread.
     public static class PersistentToggle
     {
         static Toggle toggle;
-        static volatile bool fetching;
-        static volatile bool pendingSync;
-        static volatile bool pendingValue;
+        static Text status;
         static string baseUrl;
+
+        // Requests run one at a time, in the order they were made: two
+        // independent tasks could reach the server in either order, so a
+        // quick on-then-off could end up saved as on (CodeRabbit, PR #12).
+        static readonly object chainLock = new object();
+        static Task chain = Task.FromResult(0);
+        static int latest; // id of the newest request; only its outcome reaches the switch
+
+        // Written by the request chain, applied to the UI by Tick().
+        static readonly object stateLock = new object();
+        static bool pending;
+        static bool? pendingValue;
+        static string pendingError;
+        static bool? confirmed; // last value the server reported, null until one arrives
 
         // Built via OptionsPanel.CreateToggle (a plain UnityEngine.UI.Toggle,
         // not a cloned native UIButton - see that method's comment for why).
-        public static void BuildRow(Transform parent, Func<Transform, string, bool, UnityEngine.Events.UnityAction<bool>, GameObject> createToggle)
+        // statusText stays hidden unless a request fails.
+        public static void BuildRow(Transform parent, Func<Transform, string, bool, UnityEngine.Events.UnityAction<bool>, GameObject> createToggle, Text statusText)
         {
             var row = createToggle(parent, "Keep server running in the background", false, OnToggled);
             toggle = row.GetComponentInChildren<Toggle>();
-            RequestRefresh();
+            status = statusText;
+            status.gameObject.SetActive(false);
+        }
+
+        // OptionsPanel.Show calls this every time Options opens, so a read or
+        // a click that failed earlier is corrected rather than left showing.
+        public static void Refresh()
+        {
+            Enqueue(null);
         }
 
         public static void Tick()
         {
-            ApplyPendingSync();
-        }
-
-        static void ApplyPendingSync()
-        {
-            if (pendingSync && toggle != null)
+            if (toggle == null)
             {
-                pendingSync = false;
-                toggle.SetIsOnWithoutNotify(pendingValue);
+                return;
             }
+            bool? value;
+            string error;
+            lock (stateLock)
+            {
+                if (!pending)
+                {
+                    return;
+                }
+                pending = false;
+                value = pendingValue;
+                error = pendingError;
+            }
+            if (value.HasValue)
+            {
+                toggle.SetIsOnWithoutNotify(value.Value);
+            }
+            status.text = error ?? "";
+            status.gameObject.SetActive(error != null);
         }
 
         static void OnToggled(bool value)
         {
-            Task.Run(() => Request("value=" + (value ? "1" : "0")));
+            Enqueue("value=" + (value ? "1" : "0"));
         }
 
-        static void RequestRefresh()
+        static void Enqueue(string query)
         {
-            if (fetching)
+            lock (chainLock)
             {
-                return;
+                int id = ++latest;
+                chain = chain.ContinueWith(_ => Request(query, id), TaskScheduler.Default);
             }
-            fetching = true;
-            Task.Run(() => Request(null));
         }
 
-        static void Request(string query)
+        static void Request(string query, int id)
         {
+            bool? reported = null;
+            string error = null;
             try
             {
                 string url = BaseUrl() + "persistent.pl" + (query != null ? "?" + query : "");
@@ -76,18 +112,43 @@ namespace SailawayRevival
                     var m = Regex.Match(json, "\"persistent\"\\s*:\\s*(true|false)");
                     if (m.Success)
                     {
-                        pendingValue = m.Groups[1].Value == "true";
-                        pendingSync = true;
+                        reported = m.Groups[1].Value == "true";
+                    }
+                    if (!m.Success)
+                    {
+                        error = "Unexpected answer from the stand-in server.";
+                    }
+                    // The server answers with the value still in force plus
+                    // "error" when it couldn't save the new one.
+                    else if (Regex.IsMatch(json, "\"error\"\\s*:"))
+                    {
+                        error = "The stand-in server couldn't save this setting.";
                     }
                 }
             }
             catch (Exception e)
             {
                 Debug.LogWarning("PersistentToggle: request failed: " + e.Message);
+                error = "Couldn't reach the stand-in server. Reopen Options to try again.";
             }
-            finally
+            lock (stateLock)
             {
-                fetching = false;
+                if (reported.HasValue)
+                {
+                    confirmed = reported;
+                }
+                // A newer request is queued and will report instead, so an
+                // older answer never flips the switch back in between.
+                if (id != Volatile.Read(ref latest))
+                {
+                    return;
+                }
+                // On failure, show the last value the server confirmed, never
+                // the unconfirmed click. Unknown (no answer yet) leaves the
+                // switch as it is, with the error explaining why.
+                pendingValue = reported ?? confirmed;
+                pendingError = error;
+                pending = true;
             }
         }
 
