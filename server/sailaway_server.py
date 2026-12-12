@@ -4,6 +4,7 @@
 Serves the HTTP endpoints the game needs for single-player sailing.  Every
 request is logged so unhandled endpoints are easy to spot.
 """
+import contextlib
 import email.parser
 import email.policy
 import json
@@ -12,6 +13,7 @@ import math
 import os
 import re
 import socket
+import tempfile
 import threading
 import time
 import tomllib
@@ -39,30 +41,44 @@ def load_config():
         return {}
 
 
+_config_lock = threading.Lock()  # ThreadingHTTPServer: two toggles can arrive at once
+
+
 def save_persistent(value):
-    """Sets the live persistent flag and saves it to config.toml, changing only that line.
+    """Saves persistent = value to config.toml, changing only that line, then sets the live flag.
 
     The installers own the port line, and the game is patched for that port. Rewriting the whole
     file from here would write PORT, which SAILAWAY_PORT can override, so a toggle could
-    point the next server start at a port the game isn't patched for.
+    point the next server start at a port the game isn't patched for. The live flag changes only
+    after the file is saved, so a failed save can't leave the server running a setting that a
+    restart would undo. Raises OSError if the file can't be written.
     """
     global PERSISTENT
-    PERSISTENT = bool(value)
-    try:
-        with open(CONFIG_FILE) as f:
-            lines = [line for line in f if not re.match(r"\s*persistent\s*=", line)]
-    except FileNotFoundError:
-        lines = []
-    if lines and not lines[-1].endswith("\n"):
-        lines[-1] += "\n"
-    # A top-level key has to come before any [table] header.
-    at = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
-    lines.insert(at, f"persistent = {'true' if PERSISTENT else 'false'}\n")
-    os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
-    tmp = CONFIG_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        f.writelines(lines)
-    os.replace(tmp, CONFIG_FILE)
+    value = bool(value)
+    with _config_lock:
+        try:
+            with open(CONFIG_FILE) as f:
+                lines = f.readlines()
+        except FileNotFoundError:
+            lines = []
+        # Only the top-level key is ours: anything after the first [table]
+        # header belongs to that table, even if it's also called persistent.
+        first_table = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
+        top = [line for line in lines[:first_table] if not re.match(r"\s*persistent\s*=", line)]
+        if top and not top[-1].endswith("\n"):
+            top[-1] += "\n"
+        top.append(f"persistent = {'true' if value else 'false'}\n")
+        os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CONFIG_FILE), prefix=".config.toml.")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.writelines(top + lines[first_table:])
+            os.replace(tmp, CONFIG_FILE)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            raise
+        PERSISTENT = value
 
 
 HOST, PREFIX = "127.0.0.1", "/sw"
@@ -418,7 +434,12 @@ def ep_nearest_water(form):
 def ep_persistent(form):
     value = form.get("value")
     if value is not None:
-        save_persistent(value.lower() in ("1", "true", "yes"))
+        try:
+            save_persistent(value.lower() in ("1", "true", "yes"))
+        except OSError as e:
+            # Report the value actually in force, so the in-game switch flips back.
+            log.error("could not save persistent to %s: %s", CONFIG_FILE, e)
+            return {"persistent": PERSISTENT, "error": "could not save the setting"}
     return {"persistent": PERSISTENT}
 
 
