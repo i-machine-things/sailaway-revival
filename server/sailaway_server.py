@@ -74,8 +74,11 @@ def save_persistent(value):
         # holding a line that starts with "["), so check the result parses
         # to exactly the old settings plus the new value, and refuse to
         # write it otherwise. Raises ValueError (TOMLDecodeError) for that.
-        old = tomllib.loads("".join(lines))
-        if tomllib.loads("".join(top + lines[first_table:])) != {**old, "persistent": value}:
+        # Floats are compared as the text they were written as: nan never
+        # equals itself, so an unrelated `x = nan` would refuse every toggle.
+        old = tomllib.loads("".join(lines), parse_float=str)
+        new = tomllib.loads("".join(top + lines[first_table:]), parse_float=str)
+        if new != {**old, "persistent": value}:
             raise ValueError("config.toml has a layout this writer can't edit safely")
         os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CONFIG_FILE), prefix=".config.toml.")
