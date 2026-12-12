@@ -156,9 +156,13 @@ if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/nu
     say "Installing the systemd user socket"
     UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     mkdir -p "$UNITS"
-    sed -e "s|@PORT@|$PORT|" packaging/systemd/sailaway-revival.socket.in > "$UNITS/sailaway-revival.socket"
+    # Temp file + rename: if a write fails, the previous units (and the
+    # socket already listening on them) stay as they were.
+    sed -e "s|@PORT@|$PORT|" packaging/systemd/sailaway-revival.socket.in > "$UNITS/sailaway-revival.socket.tmp"
     sed -e "s|@PYTHON@|$REPO/.venv/bin/python|" -e "s|@REPO@|$REPO|" \
-        packaging/systemd/sailaway-revival.service.in > "$UNITS/sailaway-revival.service"
+        packaging/systemd/sailaway-revival.service.in > "$UNITS/sailaway-revival.service.tmp"
+    mv "$UNITS/sailaway-revival.socket.tmp" "$UNITS/sailaway-revival.socket"
+    mv "$UNITS/sailaway-revival.service.tmp" "$UNITS/sailaway-revival.service"
     systemctl --user daemon-reload
     systemctl --user stop sailaway-revival.service 2>/dev/null || true  # pick up new code
     systemctl --user enable --now sailaway-revival.socket
