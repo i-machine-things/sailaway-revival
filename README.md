@@ -62,8 +62,10 @@ and re-runs without a flag keep it.
 **GUI installer:** instead of `install.sh`, download
 `sailaway-revival-installer-linux-x64.tar.gz` from the
 [releases](https://github.com/i-machine-things/sailaway-revival/releases), extract
-it and run `SailawayRevival.Installer`. It does the same steps with a progress
-window, and needs nothing installed first. A Windows build
+it somewhere you'll keep (the server runs from that folder afterwards, so don't
+delete it) and run `SailawayRevival.Installer`. It does the same steps with a
+progress window, and installs the .NET 8 SDK and uv itself if they're missing,
+which on Linux needs `curl` and `bash`. A Windows build
 (`sailaway-revival-installer-win-x64.zip`) is attached too, but it has not been
 tested on Windows yet.
 
@@ -106,7 +108,8 @@ Findings worth keeping get promoted into the boat's TOML file.
 
   ![Boat switcher](docs/screenshots/boat-switcher.jpg)
 - **Live wave physics:** wave height and period come from
-  [Open-Meteo Marine](https://open-meteo.com) for the boat's actual position,
+  [Open-Meteo Marine](https://open-meteo.com) for the nearest point on a
+  quarter-degree grid (within about 20 km of the boat),
   and the wavelength follows from the period (deep-water dispersion). The stock
   game tied wavelength to the local seafloor depth, which has nothing to do with
   the real sea state, so most real seas rendered at the maximum steepness. The waves refresh
