@@ -44,12 +44,13 @@ namespace SailawayRevival
 
         // Built via OptionsPanel.CreateToggle (a plain UnityEngine.UI.Toggle,
         // not a cloned native UIButton - see that method's comment for why).
-        // statusText stays hidden unless a request fails.
-        public static void BuildRow(Transform parent, Func<Transform, string, bool, UnityEngine.Events.UnityAction<bool>, GameObject> createToggle, Text statusText)
+        // The status line is created after the row so it sits under the
+        // switch, and stays hidden unless a request fails.
+        public static void BuildRow(Transform parent, Func<Transform, string, bool, UnityEngine.Events.UnityAction<bool>, GameObject> createToggle, Func<Transform, Text> createStatus)
         {
             var row = createToggle(parent, "Keep server running in the background", false, OnToggled);
             toggle = row.GetComponentInChildren<Toggle>();
-            status = statusText;
+            status = createStatus(parent);
             status.gameObject.SetActive(false);
         }
 

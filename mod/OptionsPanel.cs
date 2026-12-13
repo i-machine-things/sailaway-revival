@@ -203,9 +203,14 @@ namespace SailawayRevival
         static void BuildServerTab(Transform parent, SettingsPanel s)
         {
             AddTextRow(parent, "Stand-in server", "Controls the local stand-in server, not part of the original game.");
-            var status = CreateText(parent, "", 16, FontStyle.Normal);
-            status.color = Warning;
-            PersistentToggle.BuildRow(parent, CreateToggle, status);
+            PersistentToggle.BuildRow(parent, CreateToggle, CreateWarningText);
+        }
+
+        static Text CreateWarningText(Transform parent)
+        {
+            var text = CreateText(parent, "", 16, FontStyle.Normal);
+            text.color = Warning;
+            return text;
         }
 
         // ---------------------------------------------------------- row builders
