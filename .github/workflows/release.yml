@@ -12,6 +12,14 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Rehearsal: runs every job a release would, then reports what it would
+  # publish instead of publishing it. Nothing is tagged or released:
+  #   gh workflow run release.yml --ref <branch> -f tag=vX.Y.Z
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version to rehearse (nothing is tagged or published)"
+        required: true
 
 jobs:
   sanity-check:
@@ -71,6 +79,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # The tag a push released, or the version a rehearsal was given. Passed
+      # through env, never pasted into a script, since a dispatch input is
+      # free text.
+      TAG_NAME: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -78,7 +92,23 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ github.ref_name }}
+        if: github.event_name == 'push'
         run: gh release create "$TAG_NAME" --generate-notes artifacts/*
+      - name: Rehearsal - report what a release would publish
+        if: github.event_name != 'push'
+        run: |
+          notes="$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$TAG_NAME" -f target_commitish="$GITHUB_SHA" --jq .body)"
+          {
+            echo "## Rehearsal of $TAG_NAME: nothing was tagged or published"
+            echo
+            echo "### Assets"
+            echo
+            echo '```'
+            ls -l artifacts
+            echo '```'
+            echo
+            echo "### Release notes it would publish"
+            echo
+            printf '%s\n' "$notes"
+          } >> "$GITHUB_STEP_SUMMARY"
