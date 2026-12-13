@@ -3,6 +3,11 @@
 Brings Sailaway (Steam app 552920) back to life for single-player sailing after
 the official servers were shut down.
 
+![A Nordic Folkboat sailing toward Sydney Heads](docs/screenshots/sailing.jpg)
+
+*Sailing toward Sydney Heads in that afternoon's real wind and sea state, past a
+coastline built from public elevation data.*
+
 Nothing in this repository contains the developer's code or assets. It holds:
 
 - **mod/**: gameplay changes, built against your own game files and hooked in
@@ -12,10 +17,19 @@ Nothing in this repository contains the developer's code or assets. It holds:
   - points the game at the stand-in server (`127.0.0.1:<port>/sw`; the port is
     chosen by install.sh and kept in `~/.config/sailaway-revival/config.toml`)
   - marks the clock as synced (that used to come from the dead multiplayer server)
+  - opens the gates that waited for the multiplayer server before letting you
+    control your own boat (`UserBoat.hasMastership`, `MultiuserCtrl.LockControl`)
+  - stops the game overwriting the wavelength, which `mod/Waves.cs` sets from
+    real wave data (`Weather.set_waveLength`)
+  - hooks in the mod: every frame (line grab, autosave, waves, boat switcher
+    key), and in place of the main menu's Boat and Options screens
 - **server/**: a stand-in for the game's web server
   - login / user / boat state (saved in `~/.local/share/sailaway-revival/state.json`)
-  - live weather, waves and currents from [Open-Meteo](https://open-meteo.com)
+  - live weather, waves (height and period) and currents from
+    [Open-Meteo](https://open-meteo.com)
   - heightmap tiles generated on demand from public elevation data
+  - stubs for the menus' online-only requests (featured boats, invitations), so
+    the main menu doesn't crash on a missing reply
 
 ## Map data
 
@@ -40,10 +54,20 @@ Nothing in this repository contains the developer's code or assets. It holds:
 By default the server stops itself after 30 idle minutes, and systemd starts it
 again on the next connect. `./install.sh --persistent` keeps it running in the
 background instead: no cold-start delay, and the in-memory weather cache and
-elevation-data reads stay warm between sessions. `./install.sh --no-persistent` switches back. You can also switch it without
-closing the game, under Options > Server. The choice
-is saved in `~/.config/sailaway-revival/config.toml`, and re-runs without a flag
-keep it.
+elevation-data reads stay warm between sessions. `./install.sh --no-persistent`
+switches back. You can also switch it without closing the game, under
+Options > Server. The choice is saved in `~/.config/sailaway-revival/config.toml`,
+and re-runs without a flag keep it.
+
+**GUI installer:** instead of `install.sh`, download
+`sailaway-revival-installer-linux-x64.tar.gz` from the
+[releases](https://github.com/i-machine-things/sailaway-revival/releases), extract
+it somewhere you'll keep (the server runs from that folder afterwards, so don't
+delete it) and run `SailawayRevival.Installer`. It does the same steps with a
+progress window, and installs the .NET 8 SDK and uv itself if they're missing,
+which on Linux needs `curl` and `bash`. A Windows build
+(`sailaway-revival-installer-win-x64.zip`) is attached too, but it has not been
+tested on Windows yet.
 
 Server logs: `journalctl --user -u sailaway-revival`. Without systemd, start the
 server yourself before playing: `.venv/bin/python server/sailaway_server.py`.
@@ -76,6 +100,21 @@ Findings worth keeping get promoted into the boat's TOML file.
   press Esc / right-click) to let go. Press-and-drag still works. (`mod/LineGrab.cs`)
 - **Autosave:** the boat is saved every minute; the game only did this through
   the multiplayer server, so a crash lost the session. (`mod/AutoSave.cs`)
+- **Boat switcher:** press `B` while sailing, or use the main menu's Boat
+  button, for a grid of all 10 boats. The thumbnails are rendered live from the
+  game's own boat models, so nothing is redistributed. Replaces the stock boat
+  screen, which was broken in this build. (`mod/BoatSwitcher.cs`,
+  `mod/BoatThumbnails.cs`)
+
+  ![Boat switcher](docs/screenshots/boat-switcher.jpg)
+- **Live wave physics:** wave height and period come from
+  [Open-Meteo Marine](https://open-meteo.com) for the nearest point on a
+  quarter-degree grid (within about 20 km of the boat),
+  and the wavelength follows from the period (deep-water dispersion). The stock
+  game tied wavelength to the local seafloor depth, which has nothing to do with
+  the real sea state, so most real seas rendered at the maximum steepness. The waves refresh
+  every 30 minutes (the server's weather cache time) and straight after a
+  teleport, and they drive both what you see and how the boat moves. (`mod/Waves.cs`)
 - **Options menu:** main menu > Options opens a rebuilt, tabbed Options screen.
   The stock screen has no automatic layout, so nothing could be added to it
   safely: a new control landed on top of an existing one, invisible. Every
@@ -124,7 +163,7 @@ held flat), drops impossible pointing angles and smooths out dips.
 ## Status
 
 Working: login, all 10 boats (each with its own saved position), sailing, live
-weather, detailed terrain/bathymetry.
+weather and waves, detailed terrain/bathymetry.
 Approximate: boat specs, sails and polars come from the official Sailaway boat
 pages and similar real boats; see `server/boats/`.
 Not working: missions, multiplayer, chat, sea marks.
