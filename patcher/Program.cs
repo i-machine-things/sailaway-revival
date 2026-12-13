@@ -156,6 +156,18 @@ if (modDll != null)
     il.InsertBefore(first, il.Create(OpCodes.Ret));
     Console.WriteLine($"  mod: {modName} hooked into MainMenu.ShowSubMenuBoat (boat switcher)");
     changes++;
+
+    // Replace the main menu's tabbed Options screen with our own (see
+    // OptionsPanel.cs) - same skip pattern as ShowSubMenuBoat above.
+    var showOptions = mainMenu.Methods.First(m => m.Name == "ShowSubMenuOptions");
+    il = showOptions.Body.GetILProcessor();
+    first = showOptions.Body.Instructions[0];
+    il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+    il.InsertBefore(first, il.Create(OpCodes.Call, module.ImportReference(hooks.Methods.First(m => m.Name == "SkipShowSubMenuOptions"))));
+    il.InsertBefore(first, il.Create(OpCodes.Brfalse, first));
+    il.InsertBefore(first, il.Create(OpCodes.Ret));
+    Console.WriteLine($"  mod: {modName} hooked into MainMenu.ShowSubMenuOptions (options panel, persistent-server toggle)");
+    changes++;
 }
 
 // Write beside the DLL and swap it in, so a half-written file never replaces it.

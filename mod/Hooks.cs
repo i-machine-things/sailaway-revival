@@ -14,6 +14,7 @@ namespace SailawayRevival
             LineGrab.PreUpdate(master);
             AutoSave.Tick();
             Waves.Tick();
+            PersistentToggle.Tick();
         }
 
         // Start of ControlMaster._FindControlUnderCursor; true skips the original.
@@ -35,6 +36,23 @@ namespace SailawayRevival
             }
             BoatSwitcher.EnsureCreated();
             BoatSwitcher.Show();
+            return true;
+        }
+
+        // Start of MainMenu.ShowSubMenuOptions; true skips the original
+        // tabbed Options screen (no auto-layout at all - a cloned toggle
+        // dropped into it rendered invisibly, overlapping an existing
+        // control) in favor of our own tabbed replacement (see
+        // OptionsPanel.cs), which reuses every native control/value/handler,
+        // just laid out in a layout group we actually control.
+        public static bool SkipShowSubMenuOptions(MainMenu mainMenu)
+        {
+            var field = typeof(MainMenu).GetField("mainMenuScreen", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (field?.GetValue(mainMenu) is GameObject screen)
+            {
+                screen.SetActive(false);
+            }
+            OptionsPanel.Show(mainMenu);
             return true;
         }
     }

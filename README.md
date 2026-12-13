@@ -40,7 +40,8 @@ Nothing in this repository contains the developer's code or assets. It holds:
 By default the server stops itself after 30 idle minutes, and systemd starts it
 again on the next connect. `./install.sh --persistent` keeps it running in the
 background instead: no cold-start delay, and the in-memory weather cache and
-elevation-data reads stay warm between sessions. `./install.sh --no-persistent` switches back. The choice
+elevation-data reads stay warm between sessions. `./install.sh --no-persistent` switches back. You can also switch it without
+closing the game, under Options > Server. The choice
 is saved in `~/.config/sailaway-revival/config.toml`, and re-runs without a flag
 keep it.
 
@@ -75,6 +76,28 @@ Findings worth keeping get promoted into the boat's TOML file.
   press Esc / right-click) to let go. Press-and-drag still works. (`mod/LineGrab.cs`)
 - **Autosave:** the boat is saved every minute; the game only did this through
   the multiplayer server, so a crash lost the session. (`mod/AutoSave.cs`)
+- **Options menu:** main menu > Options opens a rebuilt, tabbed Options screen.
+  The stock screen has no automatic layout, so nothing could be added to it
+  safely: a new control landed on top of an existing one, invisible. Every
+  setting still uses the game's own option lists, current values and save
+  logic; only the layout is new. (`mod/OptionsPanel.cs`)
+
+  ![Options, Gameplay tab](docs/screenshots/options-gameplay.jpg)
+
+  <details><summary>The other tabs: Audio, Video, Mouse, Account</summary>
+
+  ![Options, Audio tab](docs/screenshots/options-audio.jpg)
+  ![Options, Video tab](docs/screenshots/options-video.jpg)
+  ![Options, Mouse tab](docs/screenshots/options-mouse.jpg)
+  ![Options, Account tab](docs/screenshots/options-account.jpg)
+
+  </details>
+- **Keep the server running:** Options > Server switches the stand-in server
+  between stopping after 30 idle minutes and running in the background, while
+  the game is open, with no restart. Same setting as `./install.sh --persistent`.
+  (`mod/PersistentToggle.cs`)
+
+  ![Options, Server tab](docs/screenshots/options-server.jpg)
 
 ## Polars
 
